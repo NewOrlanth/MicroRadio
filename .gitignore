@@ -1,0 +1,7 @@
+# Fichiers generes par la compilation
+/out/
+/dist/
+/build/ffmpeg_build.log
+
+# FFmpeg : sources et compilation locales (voir build/build_ffmpeg.sh)
+/third_party/

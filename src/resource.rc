@@ -1,0 +1,30 @@
+#include <winver.h>
+#include "resource.h"
+
+IDI_ON  ICON "icons/on.ico"
+IDI_OFF ICON "icons/off.ico"
+
+1 24 "app.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     1,0,0,0
+PRODUCTVERSION  1,0,0,0
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040C04B0"
+        BEGIN
+            VALUE "FileDescription", "MicroRadio"
+            VALUE "FileVersion", "1.0.0"
+            VALUE "ProductName", "MicroRadio"
+            VALUE "ProductVersion", "1.0.0"
+            VALUE "OriginalFilename", "MicroRadio.exe"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x040C, 1200
+    END
+END
