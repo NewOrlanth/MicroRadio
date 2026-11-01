@@ -3,6 +3,7 @@
 #include "json_path.h"
 #include "playlist.h"
 #include "util.h"
+#include "youtube.h"
 #include <objbase.h>
 #include <stdlib.h>
 #include <string.h>
@@ -101,6 +102,25 @@ std::string CurrentTitle(AVFormatContext* fmt, AVStream* st)
     return t;
 }
 
+// Titre dans la reponse de l'API. Plusieurs chemins separes par | sont joints par " - "
+// (ex. "song.artist|song.title" donne "Artiste - Titre").
+std::string JsonTitle(const std::string& body, const std::string& fields)
+{
+    std::string title;
+    size_t pos = 0;
+    while (pos <= fields.size()) {
+        size_t bar = fields.find('|', pos);
+        if (bar == std::string::npos) bar = fields.size();
+        std::string value;
+        if (JsonGet(body, fields.substr(pos, bar - pos), value) && !value.empty()) {
+            if (!title.empty()) title += " - ";
+            title += value;
+        }
+        pos = bar + 1;
+    }
+    return title;
+}
+
 }  // namespace
 
 // Une lecture (une session), partagee entre Player et ses threads, et liberee par le
@@ -113,6 +133,9 @@ struct Player::Job {
     float volume = -1.0f;
     std::string metaUrl;
     std::string metaField;
+    bool youtube = false;  // lien YouTube, lu grace a yt-dlp
+    bool ended = false;    // video arrivee a la fin : on s'arrete au lieu de se reconnecter
+    std::string ytTitle;   // titre de la video deja envoye
     HANDLE stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     HANDLE threads[2] = {};
     DWORD threadCount = 0;
@@ -174,6 +197,7 @@ void Player::Start(HWND notify, UINT msg, const std::string& url, float volume,
     job_->volume = volume;
     job_->metaUrl = metaUrl;
     job_->metaField = metaField;
+    job_->youtube = IsYouTubeUrl(Utf8ToWide(url));
     job_->Spawn(Job::PlayThread);
     if (!metaUrl.empty() && !metaField.empty()) job_->Spawn(Job::MetaThread);
 }
@@ -197,7 +221,8 @@ void Player::Job::RunMetadata()
         std::string body, title, refresh;
         if (ReadUrlText(metaUrl, Interrupt, this, body)) {
             delay = 15000;
-            if (JsonGet(body, metaField, title) && !title.empty() && title != last) {
+            title = JsonTitle(body, metaField);
+            if (!title.empty() && title != last) {
                 last = title;
                 Post(PlayerEventType::Title, Utf8ToWide(title));
             }
@@ -229,6 +254,10 @@ void Player::Job::Run()
             if (PlayOnce(out, error)) failures = 0;
             out.Close();
             if (stop) break;
+            if (ended) {
+                Post(PlayerEventType::Ended);
+                break;
+            }
             Post(PlayerEventType::Error, error);
             DWORD delay = kRetryDelays[failures < 2 ? failures : 2];
             ++failures;
@@ -241,7 +270,18 @@ void Player::Job::Run()
 // Une connexion complete. Renvoie vrai si de l'audio a ete joue.
 bool Player::Job::PlayOnce(AudioOut& out, std::wstring& error)
 {
-    std::string streamUrl = ResolvePlaylist(url, Interrupt, this);
+    std::string streamUrl;
+    if (youtube) {
+        // L'adresse du flux expire : on la redemande a chaque connexion.
+        std::string title;
+        if (!ResolveYouTube(url, stopEvent, streamUrl, title, error)) return false;
+        if (!title.empty() && title != ytTitle) {
+            ytTitle = title;
+            Post(PlayerEventType::Title, Utf8ToWide(title));
+        }
+    } else {
+        streamUrl = ResolvePlaylist(url, Interrupt, this);
+    }
     if (stop) return false;
 
     Decoding d;
@@ -252,6 +292,12 @@ bool Player::Job::PlayOnce(AudioOut& out, std::wstring& error)
     av_dict_set(&opts, "icy", "1", 0);
     av_dict_set(&opts, "rw_timeout", "15000000", 0);  // 15 s sans donnees = coupure
     av_dict_set(&opts, "user_agent", "MicroRadio/1.0", 0);
+    if (youtube) {
+        // Une video se reprend la ou elle en etait apres une micro-coupure (requete partielle).
+        av_dict_set(&opts, "reconnect", "1", 0);
+        av_dict_set(&opts, "reconnect_on_network_error", "1", 0);
+        av_dict_set(&opts, "reconnect_delay_max", "10", 0);
+    }
     int r = avformat_open_input(&d.fmt, streamUrl.c_str(), nullptr, &opts);
     av_dict_free(&opts);
     if (r < 0) {
@@ -300,9 +346,10 @@ bool Player::Job::PlayOnce(AudioOut& out, std::wstring& error)
         r = av_read_frame(d.fmt, d.pkt);
         if (r < 0) {
             error = r == AVERROR_EOF ? std::wstring(L"le flux s'est arrete") : L"connexion perdue (" + AvError(r) + L")";
+            ended = youtube && r == AVERROR_EOF;
             break;
         }
-        std::string title = metaUrl.empty() ? CurrentTitle(d.fmt, st) : std::string();
+        std::string title = metaUrl.empty() && !youtube ? CurrentTitle(d.fmt, st) : std::string();
         if (!title.empty() && title != lastTitle) {
             lastTitle = title;
             Post(PlayerEventType::Title, Utf8ToWide(title));

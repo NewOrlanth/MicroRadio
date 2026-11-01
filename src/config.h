@@ -10,13 +10,18 @@ struct Station {
 };
 
 const size_t kMaxStations = 10;
+const size_t kMaxVideos = 5;
 
 struct Config {
     std::vector<Station> stations;  // dans l'ordre du fichier, sans Url ignorees
+    std::vector<Station> videos;    // sections [VideoN] : liens YouTube, le plus recent en tete
 };
 
 enum class ConfigResult { Loaded, Created, Error };
 
-// Lit MicroRadio.ini a cote de l'exe (une section par radio). Le cree avec des valeurs
-// par defaut s'il n'existe pas.
+// Lit MicroRadio.ini a cote de l'exe (une section par radio, [VideoN] pour les videos).
+// Le cree avec des valeurs par defaut s'il n'existe pas.
 ConfigResult LoadConfig(Config& cfg, std::wstring& path);
+
+// Remplace les sections [VideoN] du fichier par videos ; le reste est garde tel quel.
+bool SaveVideos(const std::wstring& path, const std::vector<Station>& videos);

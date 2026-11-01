@@ -2,7 +2,8 @@
 #include <windows.h>
 #include <string>
 
-enum class PlayerEventType { Connecting, Playing, Error, Title, StationName };
+// Ended : une video YouTube est arrivee a la fin (la lecture s'arrete).
+enum class PlayerEventType { Connecting, Playing, Error, Title, StationName, Ended };
 
 // Envoye a la fenetre par PostMessage (lParam). Le destinataire le libere avec delete.
 struct PlayerEvent {
