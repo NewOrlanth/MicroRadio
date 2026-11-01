@@ -130,7 +130,7 @@ struct Player::Job {
     UINT msg = 0;
     unsigned session = 0;
     std::string url;
-    float volume = -1.0f;
+    float volume = 1.0f;   // gain applique au son, garde par AudioOut d'une connexion a l'autre
     std::string metaUrl;
     std::string metaField;
     bool youtube = false;  // lien YouTube, lu grace a yt-dlp
@@ -201,6 +201,10 @@ void Player::Start(HWND notify, UINT msg, const std::string& url, float volume,
     job_->metaUrl = metaUrl;
     job_->metaField = metaField;
     job_->youtube = IsYouTubeUrl(Utf8ToWide(url));
+    if (!job_->stopEvent) {  // sans lui, les attentes ne dureraient pas : pas de thread
+        job_->Post(PlayerEventType::Error, L"ressources Windows insuffisantes");
+        return;
+    }
     job_->Spawn(Job::PlayThread);
     if (!metaUrl.empty() && !metaField.empty()) job_->Spawn(Job::MetaThread);
 }
@@ -342,7 +346,7 @@ bool Player::Job::PlayOnce(AudioOut& out, std::wstring& error)
         error = L"aucune sortie audio disponible";
         return false;
     }
-    volume = -1.0f;  // applique une seule fois, ensuite on garde le reglage du melangeur
+    volume = -1.0f;  // AudioOut garde ce gain, meme apres un changement de sortie
 
     d.pkt = av_packet_alloc();
     d.frame = av_frame_alloc();
@@ -351,16 +355,24 @@ bool Player::Job::PlayOnce(AudioOut& out, std::wstring& error)
         return false;
     }
     std::vector<int16_t> pcm;
-    bool played = false;
+    bool played = false;     // de l'audio a ete envoye a la sortie
+    bool announced = false;  // Playing envoye : le son s'entend (tampon plein, lecture demarree)
+    int badFrames = 0;       // trames de suite que le resampler n'a pas pu convertir
+    const int kMaxBadFrames = 50;
+    ULONGLONG nextTitleCheck = 0;
 
+    auto announce = [&]() {
+        if (!announced && out.Started()) {
+            announced = true;
+            Post(PlayerEventType::Playing);
+        }
+    };
     // Envoie a la sortie les trames converties ; rouvre la nouvelle sortie par defaut si
     // elle a change. Faux si plus aucune sortie n'est disponible.
     auto play = [&](int n) {
         if (out.Write(pcm.data(), n, stopEvent)) {
-            if (!played) {
-                played = true;
-                Post(PlayerEventType::Playing);
-            }
+            played = true;
+            announce();
             return true;
         }
         if (stop || out.Open(-1.0f)) return true;
@@ -377,10 +389,17 @@ bool Player::Job::PlayOnce(AudioOut& out, std::wstring& error)
         int n = swr_convert(d.swr, &dst, max, frame ? (const uint8_t**)frame->extended_data : nullptr, in);
         return n <= 0 || play(n);
     };
-    // Joue les trames pretes dans le decodeur.
+    // Joue les trames pretes dans le decodeur. Faux si la sortie est perdue, ou si les
+    // trames ne peuvent plus etre converties (on reconnecte au lieu de rester muet).
     auto decode = [&]() {
         while (!stop && avcodec_receive_frame(d.dec, d.frame) >= 0) {
-            if (d.PrepareResampler(d.frame) && !convert(d.frame)) return false;
+            if (!d.PrepareResampler(d.frame)) {
+                if (++badFrames < kMaxBadFrames) continue;
+                error = L"conversion audio impossible";
+                return false;
+            }
+            badFrames = 0;
+            if (!convert(d.frame)) return false;
         }
         return true;
     };
@@ -392,15 +411,24 @@ bool Player::Job::PlayOnce(AudioOut& out, std::wstring& error)
             if (r == AVERROR_EOF) {
                 ended = youtube;
                 // Fin du flux : on joue la fin gardee par le decodeur, le resampler et le tampon audio.
-                if (avcodec_send_packet(d.dec, nullptr) >= 0 && decode() && d.swr && convert(nullptr) && !stop)
+                if (avcodec_send_packet(d.dec, nullptr) >= 0 && decode() && d.swr && convert(nullptr) && !stop) {
+                    out.Play();
+                    announce();  // flux plus court que le tampon : la lecture ne demarre qu'ici
                     out.Drain(stopEvent);
+                }
             }
             break;
         }
-        std::string title = metaUrl.empty() && !youtube ? CurrentTitle(d.fmt, st) : std::string();
-        if (!title.empty() && title != streamTitle) {
-            streamTitle = title;
-            Post(PlayerEventType::Title, Utf8ToWide(title));
+        // Titre du flux : une fois par seconde suffit (lu a chaque paquet, il serait copie
+        // une quarantaine de fois par seconde).
+        ULONGLONG now = GetTickCount64();
+        if (metaUrl.empty() && !youtube && now >= nextTitleCheck) {
+            nextTitleCheck = now + 1000;
+            std::string title = CurrentTitle(d.fmt, st);
+            if (!title.empty() && title != streamTitle) {
+                streamTitle = title;
+                Post(PlayerEventType::Title, Utf8ToWide(title));
+            }
         }
         bool ok = d.pkt->stream_index != si || avcodec_send_packet(d.dec, d.pkt) < 0 || decode();
         av_packet_unref(d.pkt);

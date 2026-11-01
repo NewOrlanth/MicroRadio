@@ -1,7 +1,6 @@
 #include "audio_out.h"
 #include <mmdeviceapi.h>
 #include <audioclient.h>
-#include <audiopolicy.h>
 #include <string.h>
 #include <atomic>
 
@@ -10,6 +9,9 @@
 #endif
 #ifndef AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY
 #define AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY 0x08000000
+#endif
+#ifndef AUDCLNT_STREAMFLAGS_NOPERSIST
+#define AUDCLNT_STREAMFLAGS_NOPERSIST 0x00080000
 #endif
 
 // 2 s (unites de 100 ns) : reserve contre les irregularites du reseau. La lecture ne
@@ -69,10 +71,10 @@ AudioOut::~AudioOut()
     SafeRelease(enumerator_);
 }
 
-bool AudioOut::Open(float volume)
+bool AudioOut::Open(float gain)
 {
     Close();
-    if (volume >= 0) level_ = volume;
+    if (gain >= 0) gain_ = gain > 1 ? 1 : gain;
     HRESULT hr = S_OK;
     if (!enumerator_) {
         hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
@@ -95,8 +97,11 @@ bool AudioOut::Open(float volume)
         wf.wBitsPerSample = 16;
         wf.nBlockAlign = kChannels * 2;
         wf.nAvgBytesPerSec = kRate * wf.nBlockAlign;
+        // NOPERSIST : Windows n'enregistre pas le volume de l'application dans le registre
+        // (HKCU\...\Audio\PolicyConfig\PropertyStore).
         hr = client_->Initialize(AUDCLNT_SHAREMODE_SHARED,
-                                 AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+                                 AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY |
+                                     AUDCLNT_STREAMFLAGS_NOPERSIST,
                                  kBufferDuration, 0, &wf, nullptr);
     }
     UINT32 frames = 0;
@@ -107,19 +112,13 @@ bool AudioOut::Open(float volume)
         return false;
     }
     bufferFrames_ = frames;
-    if (SUCCEEDED(client_->GetService(__uuidof(ISimpleAudioVolume), (void**)&volume_)) && level_ >= 0)
-        volume_->SetMasterVolume(level_, nullptr);
     return true;
 }
 
 void AudioOut::Close()
 {
-    // On retient le volume, qui a pu etre change dans le melangeur de Windows.
-    float level = 0;
-    if (volume_ && SUCCEEDED(volume_->GetMasterVolume(&level))) level_ = level;
     if (client_ && started_) client_->Stop();
     started_ = false;
-    SafeRelease(volume_);
     SafeRelease(render_);
     SafeRelease(client_);
 }
@@ -143,7 +142,12 @@ bool AudioOut::Write(const int16_t* data, int frames, HANDLE stopEvent)
         UINT32 n = avail < (UINT32)frames ? avail : (UINT32)frames;
         BYTE* buf = nullptr;
         if (FAILED(render_->GetBuffer(n, &buf))) return false;
-        memcpy(buf, data, n * kChannels * sizeof(int16_t));
+        if (gain_ >= 1.0f) {
+            memcpy(buf, data, n * kChannels * sizeof(int16_t));
+        } else {
+            int16_t* dst = reinterpret_cast<int16_t*>(buf);
+            for (UINT32 i = 0; i < n * kChannels; ++i) dst[i] = (int16_t)(data[i] * gain_);
+        }
         if (FAILED(render_->ReleaseBuffer(n, 0))) return false;
         data += n * kChannels;
         frames -= n;
@@ -151,13 +155,15 @@ bool AudioOut::Write(const int16_t* data, int frames, HANDLE stopEvent)
     return true;
 }
 
+void AudioOut::Play()
+{
+    if (client_ && !started_ && SUCCEEDED(client_->Start())) started_ = true;
+}
+
 void AudioOut::Drain(HANDLE stopEvent)
 {
-    if (!client_) return;
-    if (!started_) {
-        if (FAILED(client_->Start())) return;
-        started_ = true;
-    }
+    Play();
+    if (!started_) return;
     // Au plus la duree du tampon, plus une marge, si le peripherique ne consomme plus rien.
     for (int i = 0; i < (int)(kBufferDuration / 100000) + 100; ++i) {
         UINT32 padding = 0;

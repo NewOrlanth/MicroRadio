@@ -19,7 +19,7 @@ struct PlayerEvent {
 class Player {
 public:
     ~Player() { Stop(); }
-    // volume de 0 a 1, ou negatif pour ne pas toucher au volume de la session audio.
+    // volume : gain de 0 a 1 applique au son (le volume de Windows n'est pas modifie).
     void Start(HWND notify, UINT msg, const std::string& url, float volume,
                const std::string& metaUrl, const std::string& metaField);
     // Demande l'arret sans attendre : les threads finissent seuls (une resolution DNS

@@ -4,7 +4,8 @@ Les idées encore à faire sont dans [TODO.md](TODO.md).
 
 ## En cours (après la 1.0)
 
-- Historique des titres conservé entre deux lancements (registre, `HKCU\Software\MicroRadio\History`). Dans le menu, l'heure seule pour un titre du jour, sinon la date et l'heure (ex. `30/10 18:00`).
+- **Aucune trace dans le système** : plus rien dans le registre. La dernière radio, l'affichage des vidéos et l'historique sont dans la section `[MicroRadio]` de `MicroRadio.ini`, réécrite à la fin du fichier sans toucher au reste. Le son est joué à 80 % sans toucher au volume de Windows, et Windows n'enregistre pas le volume de l'appli (`AUDCLNT_STREAMFLAGS_NOPERSIST`). yt-dlp est téléchargé par FFmpeg (pas de cache Internet de Windows), lancé avec `--no-cache-dir --ignore-config` et son dossier temporaire à côté de l'exe, supprimé ensuite ; s'il est interrompu, il est tué avec ses processus enfants (job Windows). Seule reste la trace que l'Explorateur garde de toute icône de la zone de notification.
+- Historique des titres conservé entre deux lancements (section `[MicroRadio]` de l'INI). Dans le menu, l'heure seule pour un titre du jour, sinon la date et l'heure (ex. `30/10 18:00`).
 - `MetadataField` accepte plusieurs chemins séparés par `|`, joints par « - » (ex. `song.artist|song.title`).
 - Seules les chansons vont dans l'historique, quelle que soit la radio, sans réglage : pas les slogans, émissions, jingles, pubs ni sketchs. Il faut « Artiste - Titre », et que la recherche iTunes connaisse ce titre de cet artiste. Si iTunes ne répond pas, tout titre avec un artiste est accepté. Le titre reste affiché dans l'infobulle et le menu.
 - **Vidéos YouTube** (son seulement, direct en continu ou vidéo normale), grâce à `yt-dlp.exe` posé à côté de l'exe :
@@ -16,7 +17,12 @@ Les idées encore à faire sont dans [TODO.md](TODO.md).
   - sans yt-dlp, le sous-menu propose de le télécharger (dernière version officielle, GitHub) d'un clic ;
   - un lien YouTube marche aussi comme `Url=` d'une radio (ex. `https://www.youtube.com/@LofiGirl/live`).
 - Corrections : plus de plantage en copiant un lien `youtu.be` sans vidéo ; la fin d'une vidéo n'est plus coupée (les 2 s du tampon sont jouées) ; une radio nommée `[VideoGames]` n'est plus prise pour une vidéo ; les commentaires placés parmi les vidéos de l'INI sont gardés ; historique rangé par heure, même si iTunes répond dans le désordre, et un titre n'est plus redaté après une reconnexion.
-- Tests unitaires (`JsonGet`, liens YouTube, lecture et écriture de l'INI) : `./build/build_tests.sh`.
+- yt-dlp.exe téléchargé n'est gardé que si son empreinte SHA-256 est celle publiée avec la version (`SHA2-256SUMS`). Lancé, il n'hérite que de son propre tube de sortie.
+- L'infobulle n'indique la lecture qu'une fois le son audible (tampon plein), plus pendant le pré-chargement. Une radio que l'on ne peut plus convertir est reconnectée au lieu de rester muette.
+- L'INI garde son encodage quand on y ajoute une vidéo (UTF-16 ou UTF-8 avec BOM) ; un INI en Windows-1252 passe en UTF-8.
+- Tests unitaires (`JsonGet`, liens YouTube, sommes de yt-dlp, listes .pls / .m3u, lecture et écriture de l'INI, dont la section `[MicroRadio]`) : `./build/build_tests.sh`.
+- Documentation : [LISEZMOI.md](LISEZMOI.md) (français) et [README.md](README.md) (anglais) : installation, utilisation, INI, YouTube, données et confidentialité, compilation.
+- `build_ffmpeg.sh` télécharge les sources de FFmpeg 9.0.2 (ffmpeg.org, empreinte SHA-256 vérifiée) si `third_party/ffmpeg-src` n'existe pas.
 - INI rempli avec 6 radios testées : FIP, SomaFM Groove Salad, SomaFM Lush, RFM, Rire et Chansons, Chante France (titres via l'API du site pour FIP, RFM et Rire et Chansons).
 
 ## Version 1.0 (31/10/2026)

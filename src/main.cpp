@@ -19,24 +19,9 @@ const UINT WM_YTDLP = WM_APP + 5;     // resultat de DownloadYtDlp
 const size_t kMaxTip = 127;       // limite Windows de l'infobulle (128 avec le zero final)
 const size_t kMaxMenuTitle = 70;  // longueur max du titre dans le menu
 const size_t kMaxHistory = 10;    // derniers titres retenus
-const float kVolume = 0.8f;       // volume au lancement, ensuite celui du melangeur de Windows
-const wchar_t kRegKey[] = L"Software\\MicroRadio";
-const wchar_t kRegLastStation[] = L"LastStation";  // Url de la derniere radio choisie
-const wchar_t kRegHistory[] = L"History";          // derniers titres : "AAAA-MM-JJ HH:MM\tTitre"
-const wchar_t kRegShowVideos[] = L"ShowVideos";    // 0 : sous-menu des videos YouTube cache
-
-bool LoadShowVideos()
-{
-    DWORD value = 1, size = sizeof value;
-    RegGetValueW(HKEY_CURRENT_USER, kRegKey, kRegShowVideos, RRF_RT_REG_DWORD, nullptr, &value, &size);
-    return value != 0;
-}
-
-void SaveShowVideos(bool show)
-{
-    DWORD value = show ? 1 : 0;
-    RegSetKeyValueW(HKEY_CURRENT_USER, kRegKey, kRegShowVideos, REG_DWORD, &value, sizeof value);
-}
+// Son a 80 %, applique aux echantillons : le volume de Windows reste a 100 % et n'est
+// jamais modifie (Windows l'enregistrerait dans le registre). Le melangeur s'y ajoute.
+const float kVolume = 0.8f;
 
 // Lien YouTube copie dans le presse-papiers (forme canonique), vide sinon.
 std::wstring ClipboardYouTubeUrl(HWND hwnd)
@@ -59,21 +44,11 @@ std::wstring ClipboardYouTubeUrl(HWND hwnd)
 }
 
 // Derniere radio ecoutee (retrouvee par son Url, pour survivre a un reordonnancement de l'INI).
-size_t LoadLastStation(const Config& cfg)
+size_t FindStation(const Config& cfg, const std::wstring& url)
 {
-    wchar_t url[2048];
-    DWORD size = sizeof url;
-    if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, kRegLastStation, RRF_RT_REG_SZ, nullptr, url, &size) != ERROR_SUCCESS)
-        return 0;
     for (size_t i = 0; i < cfg.stations.size(); ++i)
         if (cfg.stations[i].url == url) return i;
     return 0;
-}
-
-void SaveLastStation(const Station& s)
-{
-    RegSetKeyValueW(HKEY_CURRENT_USER, kRegKey, kRegLastStation, REG_SZ, s.url.c_str(),
-                    (DWORD)((s.url.size() + 1) * sizeof(wchar_t)));
 }
 
 // Date et heure courantes, ex. "2026-10-31 21:45:07". Les secondes servent a trier
@@ -94,42 +69,6 @@ std::wstring ShortTime(const std::wstring& stamp)
     std::wstring hour = stamp.substr(11, 5);
     if (stamp.compare(0, 10, Now(), 0, 10) == 0) return hour;
     return stamp.substr(8, 2) + L"/" + stamp.substr(5, 2) + L" " + hour;
-}
-
-struct HistoryEntry {
-    std::wstring time;  // "AAAA-MM-JJ HH:MM:SS" (anciennes entrees : sans les secondes)
-    std::wstring title;
-};
-
-// L'historique est garde dans le registre (REG_MULTI_SZ, le plus recent en tete).
-std::vector<HistoryEntry> LoadHistory()
-{
-    std::vector<HistoryEntry> history;
-    DWORD size = 0;
-    if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, kRegHistory, RRF_RT_REG_MULTI_SZ, nullptr, nullptr, &size) != ERROR_SUCCESS)
-        return history;
-    std::wstring buf(size / sizeof(wchar_t) + 1, L'\0');
-    if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, kRegHistory, RRF_RT_REG_MULTI_SZ, nullptr, &buf[0], &size) != ERROR_SUCCESS)
-        return history;
-    for (const wchar_t* p = buf.c_str(); *p && history.size() < kMaxHistory; p += wcslen(p) + 1) {
-        std::wstring line = p;
-        size_t tab = line.find(L'\t');
-        if (tab != std::wstring::npos && tab + 1 < line.size())
-            history.push_back(HistoryEntry{line.substr(0, tab), line.substr(tab + 1)});
-    }
-    return history;
-}
-
-void SaveHistory(const std::vector<HistoryEntry>& history)
-{
-    std::wstring buf;
-    for (const HistoryEntry& e : history) {
-        buf += e.time + L"\t" + e.title;
-        buf += L'\0';
-    }
-    buf += L'\0';
-    RegSetKeyValueW(HKEY_CURRENT_USER, kRegKey, kRegHistory, REG_MULTI_SZ, buf.c_str(),
-                    (DWORD)(buf.size() * sizeof(wchar_t)));
 }
 
 std::wstring Ellipsize(std::wstring s, size_t max)
@@ -171,7 +110,6 @@ struct App {
     size_t current = 0;      // radio choisie
     bool video = false;      // on joue playingVideo plutot que la radio
     Station playingVideo;
-    bool volumeSet = false;  // kVolume deja applique
     TrayIcon tray;
     Player player;
     HICON iconOn = nullptr;
@@ -223,7 +161,7 @@ struct App {
         for (Station& v : cfg.videos) {
             if (v.url == url && v.name.empty()) {
                 v.name = name;
-                SaveVideos(iniPath, cfg.videos);
+                Save();
             }
         }
     }
@@ -253,7 +191,7 @@ struct App {
         }
         cfg.videos.insert(cfg.videos.begin(), v);
         if (cfg.videos.size() > kMaxVideos) cfg.videos.resize(kMaxVideos);
-        if (!SaveVideos(iniPath, cfg.videos))
+        if (!Save())
             tray.Balloon(L"MicroRadio", L"Impossible d'enregistrer la vidéo dans " + iniPath, NIIF_WARNING);
         if (on) player.Stop();
         video = true;
@@ -262,10 +200,20 @@ struct App {
         TurnOn();
     }
 
+    // Enregistre dans l'INI les videos et l'etat (derniere radio, affichage des videos,
+    // historique) ; le reste du fichier est garde tel quel.
+    bool Save()
+    {
+        cfg.state.lastStation = cfg.stations[current].url;
+        cfg.state.showVideos = showVideos;
+        cfg.state.history = history;
+        return SaveConfig(iniPath, cfg);
+    }
+
     void ToggleShowVideos()
     {
         showVideos = !showVideos;
-        SaveShowVideos(showVideos);
+        Save();
     }
 
     void StartYtDlpDownload()
@@ -300,7 +248,7 @@ struct App {
         if (at >= kMaxHistory) return;  // plus ancien que tout l'historique garde
         history.insert(history.begin() + at, HistoryEntry{time, t});
         if (history.size() > kMaxHistory) history.resize(kMaxHistory);
-        SaveHistory(history);
+        Save();
     }
 
     const Station& Current() const { return video ? playingVideo : cfg.stations[current]; }
@@ -330,10 +278,7 @@ struct App {
     void StartPlayer()
     {
         const Station& s = Current();
-        // Volume fixe au premier lancement de la lecture ; ensuite on n'y touche plus.
-        float volume = volumeSet ? -1.0f : kVolume;
-        volumeSet = true;
-        player.Start(hwnd, WM_PLAYER, WideToUtf8(s.url), volume,
+        player.Start(hwnd, WM_PLAYER, WideToUtf8(s.url), kVolume,
                      WideToUtf8(s.metadataUrl), WideToUtf8(s.metadataField));
     }
 
@@ -365,7 +310,7 @@ struct App {
         if (on) player.Stop();
         current = index;
         video = false;
-        SaveLastStation(Current());
+        Save();
         stationName.clear();
         TurnOn();
     }
@@ -519,6 +464,7 @@ struct App {
     {
         player.Stop(2000);  // laisse la sortie audio se fermer proprement, sans bloquer
         tray.Remove();
+        CleanYtDlpTemp();   // un yt-dlp encore en cours est tue avec MicroRadio (job)
     }
 };
 
@@ -619,18 +565,25 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int)
         MessageBoxW(nullptr, msg.c_str(), L"MicroRadio", MB_ICONERROR);
         return 1;
     }
-    g_app.current = LoadLastStation(g_app.cfg);
-    g_app.history = LoadHistory();
-    g_app.showVideos = LoadShowVideos();
+    const AppState& state = g_app.cfg.state;
+    g_app.current = FindStation(g_app.cfg, state.lastStation);
+    g_app.showVideos = state.showVideos;
+    g_app.history = state.history;
+    if (g_app.history.size() > kMaxHistory) g_app.history.resize(kMaxHistory);
+    CleanYtDlpTemp();  // restes d'un yt-dlp interrompu lors d'une session precedente
 
     WNDCLASSEXW wc = {};
     wc.cbSize = sizeof wc;
     wc.lpfnWndProc = WndProc;
     wc.hInstance = inst;
     wc.lpszClassName = L"MicroRadio";
-    RegisterClassExW(&wc);
     g_app.taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
-    g_app.hwnd = CreateWindowExW(0, wc.lpszClassName, L"MicroRadio", 0, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
+    if (RegisterClassExW(&wc))
+        g_app.hwnd = CreateWindowExW(0, wc.lpszClassName, L"MicroRadio", 0, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
+    if (!g_app.hwnd) {
+        MessageBoxW(nullptr, L"Impossible de créer la fenêtre de l'application.", L"MicroRadio", MB_ICONERROR);
+        return 1;
+    }
     AddClipboardFormatListener(g_app.hwnd);
 
     g_app.iconOn = LoadTrayIcon(inst, IDI_ON);

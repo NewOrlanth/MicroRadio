@@ -4,7 +4,6 @@
 
 struct IAudioClient;
 struct IAudioRenderClient;
-struct ISimpleAudioVolume;
 struct IMMDeviceEnumerator;
 class DeviceWatcher;
 
@@ -18,24 +17,28 @@ public:
     static const int kChannels = 2;
 
     ~AudioOut();
-    // volume de 0 a 1, ou negatif pour garder le niveau qu'avait la sortie a sa
-    // fermeture (reglage du melangeur de Windows compris).
-    bool Open(float volume);
+    // gain de 0 a 1 applique aux echantillons, ou negatif pour garder le precedent.
+    // Le volume de la session audio de Windows n'est jamais modifie : Windows
+    // l'enregistrerait dans le registre.
+    bool Open(float gain);
     void Close();
     // Bloque tant que le tampon est plein. Faux si le peripherique a disparu ou change,
     // ou si stopEvent est signale.
     bool Write(const int16_t* data, int frames, HANDLE stopEvent);
-    // Fin du flux : joue ce qui reste dans le tampon (meme s'il n'a jamais ete plein)
-    // avant la fermeture. S'arrete aussi si stopEvent est signale ou si la sortie change.
+    // Demarre la lecture sans attendre que le tampon soit plein (fin du flux).
+    void Play();
+    // Fin du flux : joue ce qui reste dans le tampon (demarre la lecture si besoin) avant la
+    // fermeture. S'arrete aussi si stopEvent est signale ou si la sortie change.
     void Drain(HANDLE stopEvent);
+    // Vrai une fois la lecture demarree (le son s'entend), faux pendant le pre-chargement.
+    bool Started() const { return started_; }
 
 private:
     IMMDeviceEnumerator* enumerator_ = nullptr;
     DeviceWatcher* watcher_ = nullptr;
     IAudioClient* client_ = nullptr;
     IAudioRenderClient* render_ = nullptr;
-    ISimpleAudioVolume* volume_ = nullptr;
-    float level_ = -1.0f;  // dernier volume connu, negatif = jamais regle
+    float gain_ = 1.0f;
     unsigned bufferFrames_ = 0;
     bool started_ = false;
 };

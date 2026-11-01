@@ -1,6 +1,7 @@
 #include "config.h"
 #include "util.h"
 #include <stdlib.h>
+#include <string.h>
 #include <wctype.h>
 
 static const char kDefaultIni[] =
@@ -67,14 +68,53 @@ static bool WriteAll(const std::wstring& path, const char* data, DWORD size)
     return ok;
 }
 
-// Accepte UTF-16 LE (BOM), UTF-8 avec ou sans BOM, sinon Windows-1252.
-static std::wstring Decode(const std::string& b)
+// Encodage lu, pour reecrire le fichier dans le meme. Un fichier Windows-1252 est reecrit
+// en UTF-8 : les titres de videos (emoji...) n'y tiendraient pas, et il est relu sans souci.
+enum class Encoding { Utf8, Utf8Bom, Utf16 };
+
+// Ecriture dans un fichier temporaire (a cote) puis remplacement : jamais de fichier tronque.
+static bool ReplaceFile(const std::wstring& path, const std::string& data)
 {
-    if (b.size() >= 2 && (unsigned char)b[0] == 0xFF && (unsigned char)b[1] == 0xFE)
-        return std::wstring((const wchar_t*)(b.data() + 2), (b.size() - 2) / 2);
-    if (b.size() >= 3 && b.compare(0, 3, "\xEF\xBB\xBF") == 0)
-        return Utf8ToWide(b.substr(3));
-    return Utf8ToWide(b);
+    std::wstring tmp = path + L".tmp";
+    DeleteFileW(tmp.c_str());
+    if (!WriteAll(tmp, data.data(), (DWORD)data.size())) {
+        DeleteFileW(tmp.c_str());
+        return false;
+    }
+    if (!MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        DeleteFileW(tmp.c_str());
+        return false;
+    }
+    return true;
+}
+
+// Accepte UTF-16 LE (BOM), UTF-8 avec ou sans BOM, sinon Windows-1252.
+static std::wstring Decode(const std::string& b, Encoding* enc = nullptr)
+{
+    Encoding e = Encoding::Utf8;
+    std::wstring text;
+    if (b.size() >= 2 && (unsigned char)b[0] == 0xFF && (unsigned char)b[1] == 0xFE) {
+        e = Encoding::Utf16;
+        text.resize((b.size() - 2) / 2);
+        if (!text.empty()) memcpy(&text[0], b.data() + 2, text.size() * sizeof(wchar_t));
+    } else if (b.size() >= 3 && b.compare(0, 3, "\xEF\xBB\xBF") == 0) {
+        e = Encoding::Utf8Bom;
+        text = Utf8ToWide(b.substr(3));
+    } else {
+        text = Utf8ToWide(b);
+    }
+    if (enc) *enc = e;
+    return text;
+}
+
+static std::string Encode(const std::wstring& text, Encoding enc)
+{
+    if (enc == Encoding::Utf16) {
+        std::string b = "\xFF\xFE";
+        b.append((const char*)text.data(), text.size() * sizeof(wchar_t));
+        return b;
+    }
+    return (enc == Encoding::Utf8Bom ? "\xEF\xBB\xBF" : "") + WideToUtf8(text);
 }
 
 static std::wstring Trim(const std::wstring& s)
@@ -105,18 +145,36 @@ static std::wstring OneLine(const std::wstring& s)
     return Trim(out);
 }
 
+// Section [MicroRadio] : l'etat garde entre deux lancements (pas une radio).
+static bool IsStateSection(const std::wstring& line) { return _wcsicmp(line.c_str(), L"[MicroRadio]") == 0; }
+
 static const wchar_t kVideosComment[] =
     L"; Vidéos YouTube ajoutées depuis le menu (5 au maximum, la plus récente en tête)";
+static const wchar_t kStateComment[] =
+    L"; État de MicroRadio, écrit automatiquement : dernière radio, sous-menu des vidéos, derniers titres";
+
+// Ligne d'historique : "AAAA-MM-JJ HH:MM:SS | Titre".
+static bool ParseHistory(const std::wstring& value, HistoryEntry& e)
+{
+    size_t bar = value.find(L'|');
+    if (bar == std::wstring::npos) return false;
+    e.time = Trim(value.substr(0, bar));
+    e.title = Trim(value.substr(bar + 1));
+    return !e.time.empty() && !e.title.empty();
+}
 
 void ParseConfig(const std::wstring& text, Config& cfg)
 {
     // Chaque section [..] commence une nouvelle radio (son nom de section est libre),
-    // sauf [VideoN] qui est une video.
+    // sauf [VideoN] qui est une video et [MicroRadio] qui est l'etat.
+    enum class Section { Station, Video, State } section = Section::Station;
     Station cur;
-    bool video = false;
     auto flush = [&]() {
-        std::vector<Station>& list = video ? cfg.videos : cfg.stations;
-        if (!cur.url.empty() && list.size() < (video ? kMaxVideos : kMaxStations)) list.push_back(cur);
+        if (section != Section::State) {
+            std::vector<Station>& list = section == Section::Video ? cfg.videos : cfg.stations;
+            if (!cur.url.empty() && list.size() < (section == Section::Video ? kMaxVideos : kMaxStations))
+                list.push_back(cur);
+        }
         cur = Station();
     };
     size_t pos = 0;
@@ -128,17 +186,27 @@ void ParseConfig(const std::wstring& text, Config& cfg)
         if (line.empty() || line[0] == L';' || line[0] == L'#') continue;
         if (line[0] == L'[') {
             flush();
-            video = IsVideoSection(line);
+            section = IsStateSection(line) ? Section::State : IsVideoSection(line) ? Section::Video : Section::Station;
             continue;
         }
         size_t eq = line.find(L'=');
         if (eq == std::wstring::npos) continue;
         std::wstring key = Trim(line.substr(0, eq));
         std::wstring value = Trim(line.substr(eq + 1));
-        if (_wcsicmp(key.c_str(), L"Name") == 0) cur.name = value;
-        else if (_wcsicmp(key.c_str(), L"Url") == 0) cur.url = value;
-        else if (_wcsicmp(key.c_str(), L"MetadataUrl") == 0) cur.metadataUrl = value;
-        else if (_wcsicmp(key.c_str(), L"MetadataField") == 0) cur.metadataField = value;
+        if (section == Section::State) {
+            HistoryEntry e;
+            if (_wcsicmp(key.c_str(), L"LastStation") == 0) cfg.state.lastStation = value;
+            else if (_wcsicmp(key.c_str(), L"ShowVideos") == 0) cfg.state.showVideos = value != L"0";
+            else if (_wcsicmp(key.c_str(), L"History") == 0 && ParseHistory(value, e)) cfg.state.history.push_back(e);
+        } else if (_wcsicmp(key.c_str(), L"Name") == 0) {
+            cur.name = value;
+        } else if (_wcsicmp(key.c_str(), L"Url") == 0) {
+            cur.url = value;
+        } else if (_wcsicmp(key.c_str(), L"MetadataUrl") == 0) {
+            cur.metadataUrl = value;
+        } else if (_wcsicmp(key.c_str(), L"MetadataField") == 0) {
+            cur.metadataField = value;
+        }
     }
     flush();
 }
@@ -158,12 +226,12 @@ ConfigResult LoadConfig(Config& cfg, std::wstring& path)
     return ConfigResult::Error;
 }
 
-std::wstring ReplaceVideos(const std::wstring& text, const std::vector<Station>& videos)
+std::wstring ReplaceManaged(const std::wstring& text, const Config& cfg)
 {
-    // On retire les sections [VideoN] (sauf les commentaires de l'utilisateur qui s'y trouvent)
-    // et notre commentaire, puis on les remet a la fin.
+    // On retire les sections [VideoN] et [MicroRadio] (sauf les commentaires de l'utilisateur
+    // qui s'y trouvent) et nos commentaires, puis on les remet a la fin.
     std::wstring kept;
-    bool video = false;
+    bool managed = false;
     size_t pos = 0;
     while (pos < text.size()) {
         size_t end = text.find(L'\n', pos);
@@ -172,14 +240,15 @@ std::wstring ReplaceVideos(const std::wstring& text, const std::vector<Station>&
         pos = end + 1;
         if (!raw.empty() && raw.back() == L'\r') raw.pop_back();
         std::wstring line = Trim(raw);
-        if (!line.empty() && line[0] == L'[') video = IsVideoSection(line);
-        if (line == kVideosComment) continue;
-        if (video && (line.empty() || (line[0] != L';' && line[0] != L'#'))) continue;
+        if (!line.empty() && line[0] == L'[') managed = IsVideoSection(line) || IsStateSection(line);
+        if (line == kVideosComment || line == kStateComment) continue;
+        if (managed && (line.empty() || (line[0] != L';' && line[0] != L'#'))) continue;
         kept += raw + L"\r\n";
     }
     while (!kept.empty() && iswspace(kept.back())) kept.pop_back();
     kept += L"\r\n";
 
+    const std::vector<Station>& videos = cfg.videos;
     if (!videos.empty()) {
         kept += L"\r\n";
         kept += kVideosComment;
@@ -191,22 +260,23 @@ std::wstring ReplaceVideos(const std::wstring& text, const std::vector<Station>&
             if (i + 1 < videos.size() && i + 1 < kMaxVideos) kept += L"\r\n";
         }
     }
+
+    const AppState& st = cfg.state;
+    kept += L"\r\n";
+    kept += kStateComment;
+    kept += L"\r\n[MicroRadio]\r\n";
+    kept += L"LastStation=" + OneLine(st.lastStation) + L"\r\n";
+    kept += st.showVideos ? L"ShowVideos=1\r\n" : L"ShowVideos=0\r\n";
+    for (const HistoryEntry& e : st.history)
+        kept += L"History=" + OneLine(e.time) + L" | " + OneLine(e.title) + L"\r\n";
     return kept;
 }
 
-bool SaveVideos(const std::wstring& path, const std::vector<Station>& videos)
+bool SaveConfig(const std::wstring& path, const Config& cfg)
 {
     std::string bytes;
     if (!ReadAll(path, bytes)) return false;
-    std::string out = WideToUtf8(ReplaceVideos(Decode(bytes), videos));
-
-    // Ecriture dans un fichier temporaire puis remplacement, pour ne jamais laisser un INI tronque.
-    std::wstring tmp = path + L".tmp";
-    DeleteFileW(tmp.c_str());
-    if (!WriteAll(tmp, out.data(), (DWORD)out.size())) return false;
-    if (!MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-        DeleteFileW(tmp.c_str());
-        return false;
-    }
-    return true;
+    Encoding enc;
+    std::wstring text = Decode(bytes, &enc);
+    return ReplaceFile(path, Encode(ReplaceManaged(text, cfg), enc));
 }

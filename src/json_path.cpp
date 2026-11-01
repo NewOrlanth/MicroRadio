@@ -59,11 +59,18 @@ struct Reader {
             if (c == 'u') {
                 unsigned cp;
                 if (!Hex4(cp)) return false;
-                if (cp >= 0xD800 && cp < 0xDC00 && end - p >= 6 && p[0] == '\\' && p[1] == 'u') {
-                    p += 2;
-                    unsigned lo;
-                    if (!Hex4(lo)) return false;
-                    cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                if (cp >= 0xD800 && cp < 0xE000) {
+                    // Paire de substitution UTF-16 : moitie haute puis \u de la moitie basse.
+                    // Une moitie seule donne le caractere de remplacement (pas d'UTF-8 invalide).
+                    const char* next = p;
+                    unsigned lo = 0;
+                    if (cp < 0xDC00 && end - p >= 6 && p[0] == '\\' && p[1] == 'u' && (p += 2, Hex4(lo)) &&
+                        lo >= 0xDC00 && lo < 0xE000) {
+                        cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                    } else {
+                        p = next;  // ce qui suit est lu normalement
+                        cp = 0xFFFD;
+                    }
                 }
                 if (out) AppendUtf8(*out, cp);
             } else if (out) {

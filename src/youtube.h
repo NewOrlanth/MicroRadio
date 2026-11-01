@@ -10,7 +10,14 @@ bool IsYouTubeUrl(const std::wstring& url);
 // une video deja connue. Un lien sans identifiant (ex. chaine/live) est garde tel quel.
 std::wstring CanonicalYouTubeUrl(const std::wstring& url);
 
+// Empreinte SHA-256 attendue de yt-dlp.exe, lue dans le fichier SHA2-256SUMS d'une version
+// ("<64 chiffres hexadecimaux>  yt-dlp.exe" par ligne). Vide si absente.
+std::string YtDlpChecksum(const std::string& sums);
+
 std::wstring YtDlpPath();
+// Supprime le dossier temporaire de yt-dlp (MicroRadio.tmp a cote de l'exe) : restes d'un
+// yt-dlp interrompu. Au lancement, quand aucun yt-dlp ne tourne.
+void CleanYtDlpTemp();
 bool HasYtDlp();
 
 // Lance yt-dlp : adresse du flux audio et titre de la video. Bloquant (quelques

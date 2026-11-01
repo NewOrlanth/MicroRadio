@@ -4,8 +4,7 @@ Liste des améliorations restant à faire. Une idée réalisée passe dans [FEAT
 
 ## Fonctions
 
-- [ ] **Touches multimédia et panneau média de Windows (SMTC)** : Lecture/Pause au clavier, titre en cours affiché dans le panneau média de Windows. Le plus visible, mais demande un peu de WinRT.
-- [ ] **Lancer au démarrage de Windows** : option à cocher dans le menu (clé `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`).
+- [ ] **Touches multimédia et panneau média de Windows (SMTC)** : Lecture/Pause au clavier, titre en cours affiché dans le panneau média de Windows. Le plus visible, mais demande un peu de WinRT. Vérifier d'abord que Windows n'en garde aucune trace (règle : rien dans le système).
 - [ ] **« Modifier les radios… »** dans le menu : ouvrir `MicroRadio.ini`, puis le recharger sans redémarrer l'application.
 - [ ] **Copier le titre** dans le presse-papiers, en plus de la recherche YouTube (titre en cours et historique).
 - [ ] **Minuterie de mise en veille** : arrêt automatique dans 30, 60 ou 90 min.
@@ -23,13 +22,7 @@ Liste des améliorations restant à faire. Une idée réalisée passe dans [FEAT
 - [ ] **Titre FIP en avance sur le son** : le titre de l'API peut changer quelques secondes avant le morceau entendu. Le décaler de la latence du flux.
 - [ ] **Trou d'environ 2 s au changement de sortie audio** : conséquence du tampon de 2 s, qu'il faut remplir à nouveau. Piste : démarrer la nouvelle sortie dès qu'une partie du tampon est remplie.
 
-## Projet
-
-- [ ] **Tests unitaires de `ResolvePlaylist`** : il faudrait séparer l'analyse du texte (.pls / .m3u) du téléchargement.
-- [ ] **Vérifier yt-dlp.exe téléchargé** avec le fichier `SHA2-256SUMS` publié à côté, au lieu du seul en-tête « MZ ».
-- [ ] **README** : installation, configuration de l'INI, compilation (MSYS2, FFmpeg 9.0.2).
-- [ ] **Récupération de FFmpeg** : `third_party/` n'est pas versionné. Ajouter le téléchargement des sources dans `build_ffmpeg.sh`.
-
 ## Écartées
 
-- **Réglage du volume dans l'application** : pas voulu. Le volume est mis à 80 % au lancement, ensuite on utilise le mélangeur de Windows.
+- **Réglage du volume dans l'application** : pas voulu. Le son est joué à 80 %, ensuite on utilise le mélangeur de Windows.
+- **Lancer au démarrage de Windows** depuis le menu : il faudrait écrire dans le registre (clé `Run`) ou créer un raccourci dans le dossier Démarrage, contraire à la règle « aucune trace dans le système ». Le LISEZMOI explique comment créer soi-même le raccourci.

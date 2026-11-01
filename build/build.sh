@@ -17,7 +17,7 @@ g++ -std=c++17 -Os -flto -ffunction-sections -fno-exceptions -fno-rtti \
     src/*.cpp out/resource.o \
     -o dist/MicroRadio.exe \
     $(pkgconf --define-prefix --static --libs libavformat libavcodec libswresample libavutil) \
-    -lole32 -lshell32 -luser32 -ladvapi32 -lurlmon \
+    -lole32 -lshell32 -luser32 -ladvapi32 -lbcrypt \
     -static -s -Wl,--gc-sections
 
 ls -l dist/MicroRadio.exe

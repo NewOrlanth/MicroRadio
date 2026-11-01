@@ -15,6 +15,6 @@ g++ -std=c++17 -O1 -fno-exceptions -fno-rtti \
     tools/unit_test.cpp src/config.cpp src/json_path.cpp src/youtube.cpp src/playlist.cpp src/no_exceptions.cpp \
     -o out/unit_test.exe \
     $(pkgconf --define-prefix --static --libs libavformat libavcodec libswresample libavutil) \
-    -lole32 -lurlmon -static
+    -lole32 -lbcrypt -static
 
 ./out/unit_test.exe
