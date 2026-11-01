@@ -49,8 +49,12 @@ Sound is played at 80 % of its level, without touching the Windows volume. To ad
 volume, use the Windows mixer; MicroRadio doesn't ask Windows to remember that setting, so
 it is back to 100 % the next time you start it.
 
-A balloon warns you if a station cannot start at all. After a drop, MicroRadio reconnects
-on its own (after 2 s, then 5 s, then every 10 s), and immediately when the PC wakes up.
+If a station cannot start at all, the tooltip says so ("Lecture impossible", with the
+error). After a drop, MicroRadio reconnects on its own (after 2 s, then 5 s, then every
+10 s), and immediately when the PC wakes up.
+
+MicroRadio never shows Windows notifications (balloons): one-off messages (INI created,
+yt-dlp installed, save error) appear for one minute in the icon's tooltip.
 
 ## Configuration: `MicroRadio.ini`
 
@@ -146,13 +150,16 @@ How:
 - downloads (yt-dlp, titles) don't go through the Windows Internet cache;
 - yt-dlp runs without a cache (`--no-cache-dir`), without reading any configuration file
   (`--ignore-config`), with its temporary folder next to the exe; if it is interrupted,
-  it is stopped along with its child processes and its folder is deleted.
+  it is stopped along with its child processes and its folder is deleted;
+- no notifications (balloons): Windows would register the app in the registry
+  (`NotifyIconGeneratedAumid`) and copy its icon into `%TEMP%`.
 
 What Windows records on its own, as for any program, and MicroRadio cannot prevent:
 
 - **Explorer** remembers every icon that has appeared in the notification area (registry,
   `HKCU\Control Panel\NotifyIconSettings`), for the taskbar settings;
-- the usual execution traces of an exe (Prefetch, activity history…);
+- the usual execution traces of an exe (Prefetch, Program Compatibility Assistant,
+  Explorer launch statistics, app name in `MuiCache`…);
 - shared Windows caches used during HTTPS connections (certificate checks).
 
 ## Privacy

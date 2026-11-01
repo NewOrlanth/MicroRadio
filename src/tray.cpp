@@ -37,15 +37,6 @@ void TrayIcon::SetTip(const std::wstring& tip)
     if (added_) Shell_NotifyIconW(NIM_MODIFY, &nid_);
 }
 
-void TrayIcon::Balloon(const std::wstring& title, const std::wstring& text, DWORD flags)
-{
-    nid_.uFlags = NIF_INFO | NIF_SHOWTIP;
-    lstrcpynW(nid_.szInfoTitle, title.c_str(), ARRAYSIZE(nid_.szInfoTitle));
-    lstrcpynW(nid_.szInfo, text.c_str(), ARRAYSIZE(nid_.szInfo));
-    nid_.dwInfoFlags = flags;
-    if (added_) Shell_NotifyIconW(NIM_MODIFY, &nid_);
-}
-
 void TrayIcon::Remove()
 {
     if (added_) Shell_NotifyIconW(NIM_DELETE, &nid_);

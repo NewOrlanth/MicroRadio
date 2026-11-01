@@ -19,6 +19,10 @@ const UINT WM_YTDLP = WM_APP + 5;     // resultat de DownloadYtDlp
 const size_t kMaxTip = 127;       // limite Windows de l'infobulle (128 avec le zero final)
 const size_t kMaxMenuTitle = 70;  // longueur max du titre dans le menu
 const size_t kMaxHistory = 10;    // derniers titres retenus
+// Pas de bulles de notification : Windows les transforme en notifications et enregistre
+// l'appli dans le registre. Les messages ponctuels s'affichent dans l'infobulle.
+const UINT_PTR kNoticeTimer = 1;
+const UINT kNoticeDuration = 60000;  // ms
 // Son a 80 %, applique aux echantillons : le volume de Windows reste a 100 % et n'est
 // jamais modifie (Windows l'enregistrerait dans le registre). Le melangeur s'y ajoute.
 const float kVolume = 0.8f;
@@ -119,7 +123,7 @@ struct App {
     bool finished = false;  // video arrivee a la fin
     PlayerEventType status = PlayerEventType::Connecting;
     bool everPlayed = false;
-    bool errorShown = false;
+    std::wstring notice;  // message ponctuel de l'infobulle (kNoticeDuration)
     std::wstring stationName;
     std::wstring title;
     std::wstring menuTitle;  // titre au moment de l'ouverture du menu
@@ -191,8 +195,7 @@ struct App {
         }
         cfg.videos.insert(cfg.videos.begin(), v);
         if (cfg.videos.size() > kMaxVideos) cfg.videos.resize(kMaxVideos);
-        if (!Save())
-            tray.Balloon(L"MicroRadio", L"Impossible d'enregistrer la vidéo dans " + iniPath, NIIF_WARNING);
+        if (!Save()) Notify(L"Impossible d'enregistrer dans MicroRadio.ini");
         if (on) player.Stop();
         video = true;
         playingVideo = v;
@@ -220,15 +223,29 @@ struct App {
     {
         if (downloading || HasYtDlp()) return;
         downloading = true;
-        tray.Balloon(L"MicroRadio", L"Téléchargement de yt-dlp en cours…", NIIF_INFO);
+        Notify(L"Téléchargement de yt-dlp…");
         DownloadYtDlp(hwnd, WM_YTDLP);
     }
 
     void OnYtDlpDownloaded(bool ok)
     {
         downloading = false;
-        if (ok) tray.Balloon(L"MicroRadio", L"yt-dlp est installé : vous pouvez écouter des vidéos YouTube.", NIIF_INFO);
-        else tray.Balloon(L"MicroRadio", L"Le téléchargement de yt-dlp a échoué.", NIIF_WARNING);
+        Notify(ok ? L"yt-dlp installé : vidéos YouTube disponibles" : L"Échec du téléchargement de yt-dlp");
+    }
+
+    // Message ponctuel, affiche dans l'infobulle pendant kNoticeDuration.
+    void Notify(const std::wstring& text)
+    {
+        notice = text;
+        SetTimer(hwnd, kNoticeTimer, kNoticeDuration, nullptr);
+        UpdateTip();
+    }
+
+    void ClearNotice()
+    {
+        KillTimer(hwnd, kNoticeTimer);
+        notice.clear();
+        UpdateTip();
     }
 
     // Les verifications iTunes peuvent revenir dans le desordre : on range par heure de
@@ -263,12 +280,15 @@ struct App {
     void UpdateTip()
     {
         std::wstring tip = DisplayName();
+        if (!notice.empty()) tip += L"\n" + notice;
         if (!on) {
             tip += finished ? L"\n(terminée)" : L"\n(arrêtée)";
         } else if (status == PlayerEventType::Connecting) {
             tip += L"\nConnexion…";
         } else if (status == PlayerEventType::Error) {
-            tip += L"\nReconnexion… (" + error + L")";
+            // Radio qui n'a encore jamais demarre : on le dit clairement.
+            tip += everPlayed ? L"\nReconnexion… (" + error + L")"
+                              : L"\nLecture impossible (" + error + L"), nouvel essai…";
         } else if (!title.empty() && title != DisplayName()) {
             tip += L"\n♪ " + title;
         }
@@ -287,7 +307,7 @@ struct App {
         on = true;
         finished = false;
         status = PlayerEventType::Connecting;
-        everPlayed = errorShown = false;
+        everPlayed = false;
         title.clear();
         tray.SetIcon(iconOn);
         UpdateTip();
@@ -295,7 +315,8 @@ struct App {
     }
 
     // Au reveil de la mise en veille, la connexion est morte : on la refait tout de suite
-    // plutot que d'attendre le delai de coupure. Pas de bulle d'erreur si le reseau tarde.
+    // plutot que d'attendre le delai de coupure. Si le reseau tarde, l'infobulle indique une
+    // reconnexion (everPlayed est garde), pas une radio impossible a lire.
     void Reconnect()
     {
         if (!on) return;
@@ -345,11 +366,6 @@ struct App {
         case PlayerEventType::Error:
             status = ev.type;
             error = ev.text;
-            // On ne previent qu'une fois, et seulement si la radio n'a jamais pu demarrer.
-            if (!everPlayed && !errorShown) {
-                tray.Balloon(DisplayName(), L"Lecture impossible : " + ev.text, NIIF_WARNING);
-                errorShown = true;
-            }
             break;
         case PlayerEventType::Title:
             title = ev.text;
@@ -526,6 +542,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         else if (id == ID_YTDLP_DOWNLOAD) g_app.StartYtDlpDownload();
         return 0;
     }
+    case WM_TIMER:
+        if (wParam == kNoticeTimer) g_app.ClearNotice();
+        return 0;
     case WM_POWERBROADCAST:
         if (wParam == PBT_APMRESUMEAUTOMATIC) g_app.Reconnect();
         return TRUE;
@@ -590,9 +609,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int)
     g_app.iconOff = LoadTrayIcon(inst, IDI_OFF);
     g_app.tray.Add(g_app.hwnd, WM_TRAY, g_app.iconOn, g_app.DisplayName());
     if (loaded == ConfigResult::Created)
-        g_app.tray.Balloon(L"MicroRadio", L"Fichier de configuration créé :\n" + iniPath, NIIF_INFO);
+        g_app.Notify(L"MicroRadio.ini créé à côté de l'exe");
     else if (loaded == ConfigResult::Error)
-        g_app.tray.Balloon(L"MicroRadio", L"Impossible de lire " + iniPath + L"\nRadio par défaut utilisée.", NIIF_WARNING);
+        g_app.Notify(L"MicroRadio.ini illisible : radios par défaut");
 
     g_app.TurnOn();
 

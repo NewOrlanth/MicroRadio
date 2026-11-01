@@ -3,14 +3,15 @@
 #include <shellapi.h>
 #include <string>
 
-// Icone dans la zone de notification de la barre des taches.
+// Icone dans la zone de notification de la barre des taches. Volontairement sans bulles
+// (NIF_INFO) : Windows les change en notifications et inscrit alors l'appli dans le
+// registre (HKCU\Software\Classes\AppUserModelId\NotifyIconGeneratedAumid_...).
 class TrayIcon {
 public:
     bool Add(HWND hwnd, UINT callbackMsg, HICON icon, const std::wstring& tip);
     bool Readd();  // apres un redemarrage de l'Explorateur
     void SetIcon(HICON icon);
     void SetTip(const std::wstring& tip);
-    void Balloon(const std::wstring& title, const std::wstring& text, DWORD flags);
     void Remove();
 
 private:

@@ -49,9 +49,13 @@ Le son est joué à 80 % de son niveau, sans toucher au volume de Windows. Pour 
 volume, utilisez le mélangeur de Windows ; MicroRadio ne lui demande pas de mémoriser ce
 réglage, qui revient donc à 100 % au lancement suivant.
 
-Une bulle prévient si une radio ne démarre pas du tout. Après une coupure, MicroRadio se
-reconnecte seul (après 2 s, puis 5 s, puis toutes les 10 s), et tout de suite au réveil
-de la mise en veille.
+Si une radio ne démarre pas du tout, l'infobulle l'indique (« Lecture impossible »,
+avec l'erreur). Après une coupure, MicroRadio se reconnecte seul (après 2 s, puis 5 s,
+puis toutes les 10 s), et tout de suite au réveil de la mise en veille.
+
+MicroRadio n'affiche jamais de notification Windows (bulle) : les messages ponctuels
+(INI créé, yt-dlp installé, erreur d'enregistrement) apparaissent pendant une minute dans
+l'infobulle de l'icône.
 
 ## Configuration : `MicroRadio.ini`
 
@@ -149,14 +153,17 @@ Pour y arriver :
 - les téléchargements (yt-dlp, titres) ne passent pas par le cache Internet de Windows ;
 - yt-dlp est lancé sans cache (`--no-cache-dir`), sans lire de fichier de configuration
   (`--ignore-config`), avec son dossier temporaire à côté de l'exe ; s'il est interrompu,
-  il est arrêté avec ses processus enfants, puis son dossier est supprimé.
+  il est arrêté avec ses processus enfants, puis son dossier est supprimé ;
+- aucune notification (bulle) : Windows inscrirait l'appli dans le registre
+  (`NotifyIconGeneratedAumid`) et copierait son icône dans `%TEMP%`.
 
 Ce que Windows enregistre de lui-même, comme pour tout programme, et que MicroRadio ne
 peut pas empêcher :
 
 - l'**Explorateur** retient chaque icône apparue dans la zone de notification (registre,
   `HKCU\Control Panel\NotifyIconSettings`), pour les paramètres de la barre des tâches ;
-- les traces d'exécution habituelles d'un exe (Prefetch, journal d'activité…) ;
+- les traces d'exécution habituelles d'un exe (Prefetch, assistant de compatibilité,
+  statistiques de lancement de l'Explorateur, nom de l'appli dans `MuiCache`…) ;
 - les caches partagés de Windows lors des connexions HTTPS (vérification des certificats).
 
 Connexions réseau faites par MicroRadio, en plus du flux écouté :
