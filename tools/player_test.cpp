@@ -7,7 +7,8 @@
 #include "../src/util.h"
 
 static const UINT WM_PLAYER = WM_APP + 2;
-static const char* kNames[] = {"Connexion", "Lecture", "Erreur", "Titre", "Station"};
+// Dans l'ordre de PlayerEventType.
+static const char* kNames[] = {"Connexion", "Lecture", "Erreur", "Titre", "Station", "Fin"};
 
 static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
 {

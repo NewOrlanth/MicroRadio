@@ -136,6 +136,9 @@ struct Player::Job {
     bool youtube = false;  // lien YouTube, lu grace a yt-dlp
     bool ended = false;    // video arrivee a la fin : on s'arrete au lieu de se reconnecter
     std::string ytTitle;   // titre de la video deja envoye
+    // Titre du flux deja envoye : garde d'une connexion a l'autre, pour ne pas renvoyer
+    // (et redater dans l'historique) le meme titre apres une reconnexion.
+    std::string streamTitle;
     HANDLE stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     HANDLE threads[2] = {};
     DWORD threadCount = 0;
@@ -286,6 +289,10 @@ bool Player::Job::PlayOnce(AudioOut& out, std::wstring& error)
 
     Decoding d;
     d.fmt = avformat_alloc_context();
+    if (!d.fmt) {
+        error = L"memoire insuffisante";
+        return false;
+    }
     d.fmt->interrupt_callback.callback = Interrupt;
     d.fmt->interrupt_callback.opaque = this;
     AVDictionary* opts = nullptr;
@@ -320,8 +327,9 @@ bool Player::Job::PlayOnce(AudioOut& out, std::wstring& error)
         return false;
     }
     d.dec = avcodec_alloc_context3(codec);
-    avcodec_parameters_to_context(d.dec, st->codecpar);
-    if ((r = avcodec_open2(d.dec, codec, nullptr)) < 0) {
+    r = d.dec ? avcodec_parameters_to_context(d.dec, st->codecpar) : AVERROR(ENOMEM);
+    if (r >= 0) r = avcodec_open2(d.dec, codec, nullptr);
+    if (r < 0) {
         error = L"decodeur indisponible (" + AvError(r) + L")";
         return false;
     }
@@ -338,48 +346,65 @@ bool Player::Job::PlayOnce(AudioOut& out, std::wstring& error)
 
     d.pkt = av_packet_alloc();
     d.frame = av_frame_alloc();
+    if (!d.pkt || !d.frame) {
+        error = L"memoire insuffisante";
+        return false;
+    }
     std::vector<int16_t> pcm;
-    std::string lastTitle;
     bool played = false;
+
+    // Envoie a la sortie les trames converties ; rouvre la nouvelle sortie par defaut si
+    // elle a change. Faux si plus aucune sortie n'est disponible.
+    auto play = [&](int n) {
+        if (out.Write(pcm.data(), n, stopEvent)) {
+            if (!played) {
+                played = true;
+                Post(PlayerEventType::Playing);
+            }
+            return true;
+        }
+        if (stop || out.Open(-1.0f)) return true;
+        error = L"sortie audio perdue";
+        return false;
+    };
+    // Convertit la trame (ou, si elle est nulle, ce qui reste dans le resampler), puis joue.
+    auto convert = [&](const AVFrame* frame) {
+        int in = frame ? frame->nb_samples : 0;
+        int max = swr_get_out_samples(d.swr, in);
+        if (max <= 0) return true;
+        pcm.resize((size_t)max * AudioOut::kChannels);
+        uint8_t* dst = (uint8_t*)pcm.data();
+        int n = swr_convert(d.swr, &dst, max, frame ? (const uint8_t**)frame->extended_data : nullptr, in);
+        return n <= 0 || play(n);
+    };
+    // Joue les trames pretes dans le decodeur.
+    auto decode = [&]() {
+        while (!stop && avcodec_receive_frame(d.dec, d.frame) >= 0) {
+            if (d.PrepareResampler(d.frame) && !convert(d.frame)) return false;
+        }
+        return true;
+    };
 
     while (!stop) {
         r = av_read_frame(d.fmt, d.pkt);
         if (r < 0) {
             error = r == AVERROR_EOF ? std::wstring(L"le flux s'est arrete") : L"connexion perdue (" + AvError(r) + L")";
-            ended = youtube && r == AVERROR_EOF;
+            if (r == AVERROR_EOF) {
+                ended = youtube;
+                // Fin du flux : on joue la fin gardee par le decodeur, le resampler et le tampon audio.
+                if (avcodec_send_packet(d.dec, nullptr) >= 0 && decode() && d.swr && convert(nullptr) && !stop)
+                    out.Drain(stopEvent);
+            }
             break;
         }
         std::string title = metaUrl.empty() && !youtube ? CurrentTitle(d.fmt, st) : std::string();
-        if (!title.empty() && title != lastTitle) {
-            lastTitle = title;
+        if (!title.empty() && title != streamTitle) {
+            streamTitle = title;
             Post(PlayerEventType::Title, Utf8ToWide(title));
         }
-        if (d.pkt->stream_index == si && avcodec_send_packet(d.dec, d.pkt) >= 0) {
-            while (avcodec_receive_frame(d.dec, d.frame) >= 0) {
-                if (!d.PrepareResampler(d.frame)) continue;
-                int max = swr_get_out_samples(d.swr, d.frame->nb_samples);
-                if (max <= 0) continue;
-                pcm.resize((size_t)max * AudioOut::kChannels);
-                uint8_t* dst = (uint8_t*)pcm.data();
-                int n = swr_convert(d.swr, &dst, max, (const uint8_t**)d.frame->extended_data, d.frame->nb_samples);
-                if (n <= 0) continue;
-                if (!out.Write(pcm.data(), n, stopEvent)) {
-                    if (stop) break;
-                    // Sortie par defaut changee ou debranchee : on rouvre la nouvelle.
-                    if (!out.Open(-1.0f)) {
-                        error = L"sortie audio perdue";
-                        av_packet_unref(d.pkt);
-                        return played;
-                    }
-                    continue;
-                }
-                if (!played) {
-                    played = true;
-                    Post(PlayerEventType::Playing);
-                }
-            }
-        }
+        bool ok = d.pkt->stream_index != si || avcodec_send_packet(d.dec, d.pkt) < 0 || decode();
         av_packet_unref(d.pkt);
+        if (!ok) return played;
     }
     return played;
 }

@@ -37,9 +37,12 @@ std::wstring Simplify(const std::wstring& s)
 }
 
 // L'un contient l'autre ("pnk" et "pnkfeatnateruess", "just give me a reason (feat...)").
+// Un nom de moins de 3 caracteres ("m", "u2") doit etre identique : sinon il serait
+// contenu dans presque n'importe quel autre.
 bool Matches(const std::wstring& a, const std::wstring& b)
 {
     if (a.empty() || b.empty()) return false;
+    if (a.size() < 3 || b.size() < 3) return a == b;
     return a.find(b) != std::wstring::npos || b.find(a) != std::wstring::npos;
 }
 
@@ -54,8 +57,8 @@ struct Job {
 // Vrai si iTunes connait la chanson, faux sinon ; reachable est faux si iTunes n'a pas repondu.
 bool KnownByItunes(const std::wstring& artist, const std::wstring& title, bool& reachable)
 {
-    std::string url = WideToUtf8(L"https://itunes.apple.com/search?entity=song&limit=10&term=" +
-                                 UrlEncode(artist + L" " + title));
+    std::string url = WideToUtf8(L"https://itunes.apple.com/search?entity=song&limit=" +
+                                 std::to_wstring(kMaxResults) + L"&term=" + UrlEncode(artist + L" " + title));
     std::string body, count;
     reachable = ReadUrlText(url, NoInterrupt, nullptr, body) && JsonGet(body, "resultCount", count);
     if (!reachable) return false;

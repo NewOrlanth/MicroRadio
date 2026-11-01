@@ -41,18 +41,20 @@ void SaveShowVideos(bool show)
 // Lien YouTube copie dans le presse-papiers (forme canonique), vide sinon.
 std::wstring ClipboardYouTubeUrl(HWND hwnd)
 {
+    const size_t kMaxText = 2048;  // au-dela, ce n'est pas un lien : on ne copie pas le texte
     std::wstring url;
     if (!OpenClipboard(hwnd)) return url;
     HANDLE data = GetClipboardData(CF_UNICODETEXT);
     const wchar_t* text = data ? static_cast<const wchar_t*>(GlobalLock(data)) : nullptr;
     if (text) {
-        url = text;
+        size_t n = wcsnlen(text, kMaxText);
+        if (n < kMaxText) url.assign(text, n);
         GlobalUnlock(data);
     }
     CloseClipboard();
     size_t a = url.find_first_not_of(L" \t\r\n");
     size_t b = url.find_last_not_of(L" \t\r\n");
-    url = a == std::wstring::npos || b - a > 2000 ? std::wstring() : url.substr(a, b - a + 1);
+    url = a == std::wstring::npos ? std::wstring() : url.substr(a, b - a + 1);
     return IsYouTubeUrl(url) ? CanonicalYouTubeUrl(url) : std::wstring();
 }
 
@@ -74,26 +76,28 @@ void SaveLastStation(const Station& s)
                     (DWORD)((s.url.size() + 1) * sizeof(wchar_t)));
 }
 
-// Date et heure courantes, ex. "2026-10-31 21:45".
+// Date et heure courantes, ex. "2026-10-31 21:45:07". Les secondes servent a trier
+// l'historique (les anciennes entrees, sans secondes, restent comparables).
 std::wstring Now()
 {
     SYSTEMTIME t;
     GetLocalTime(&t);
-    wchar_t buf[20];
-    wsprintfW(buf, L"%04u-%02u-%02u %02u:%02u", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute);
+    wchar_t buf[24];
+    wsprintfW(buf, L"%04u-%02u-%02u %02u:%02u:%02u", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
     return buf;
 }
 
 // Pour le menu : "21:45" si c'est aujourd'hui, sinon "30/10 21:45".
 std::wstring ShortTime(const std::wstring& stamp)
 {
-    if (stamp.size() != 16) return stamp;
-    if (stamp.compare(0, 10, Now(), 0, 10) == 0) return stamp.substr(11);
-    return stamp.substr(8, 2) + L"/" + stamp.substr(5, 2) + L" " + stamp.substr(11);
+    if (stamp.size() < 16) return stamp;
+    std::wstring hour = stamp.substr(11, 5);
+    if (stamp.compare(0, 10, Now(), 0, 10) == 0) return hour;
+    return stamp.substr(8, 2) + L"/" + stamp.substr(5, 2) + L" " + hour;
 }
 
 struct HistoryEntry {
-    std::wstring time;  // "AAAA-MM-JJ HH:MM"
+    std::wstring time;  // "AAAA-MM-JJ HH:MM:SS" (anciennes entrees : sans les secondes)
     std::wstring title;
 };
 
@@ -131,7 +135,9 @@ void SaveHistory(const std::vector<HistoryEntry>& history)
 std::wstring Ellipsize(std::wstring s, size_t max)
 {
     if (s.size() > max) {
-        s.resize(max - 1);
+        // Sans couper en deux un caractere code sur deux wchar_t (emoji...).
+        bool pair = s[max - 2] >= 0xD800 && s[max - 2] < 0xDC00;
+        s.resize(pair ? max - 2 : max - 1);
         s += L'…';
     }
     return s;
@@ -277,16 +283,22 @@ struct App {
         else tray.Balloon(L"MicroRadio", L"Le téléchargement de yt-dlp a échoué.", NIIF_WARNING);
     }
 
+    // Les verifications iTunes peuvent revenir dans le desordre : on range par heure de
+    // passage plutot que d'inserer en tete.
     void AddToHistory(const std::wstring& t, const std::wstring& time)
     {
-        if (t.empty() || (!history.empty() && history[0].title == t)) return;
+        if (t.empty()) return;
         for (size_t i = 0; i < history.size(); ++i) {
             if (history[i].title == t) {
+                if (history[i].time >= time) return;  // deja la, a une heure plus recente
                 history.erase(history.begin() + i);
                 break;
             }
         }
-        history.insert(history.begin(), HistoryEntry{time, t});
+        size_t at = 0;
+        while (at < history.size() && history[at].time > time) ++at;
+        if (at >= kMaxHistory) return;  // plus ancien que tout l'historique garde
+        history.insert(history.begin() + at, HistoryEntry{time, t});
         if (history.size() > kMaxHistory) history.resize(kMaxHistory);
         SaveHistory(history);
     }

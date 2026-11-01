@@ -51,7 +51,7 @@ std::wstring VideoId(const std::wstring& url)
     if (!SplitUrl(url, host, rest)) return {};
     std::wstring id;
     if (host == L"youtu.be") {
-        id = rest.substr(1, rest.find_first_of(L"/?#&", 1) - 1);
+        if (rest.size() > 1) id = rest.substr(1, rest.find_first_of(L"/?#&", 1) - 1);
     } else {
         size_t v = rest.find(L"v=");
         if (rest.compare(0, 6, L"/watch") == 0 && v != std::wstring::npos &&

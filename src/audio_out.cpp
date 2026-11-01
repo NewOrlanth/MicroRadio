@@ -150,3 +150,19 @@ bool AudioOut::Write(const int16_t* data, int frames, HANDLE stopEvent)
     }
     return true;
 }
+
+void AudioOut::Drain(HANDLE stopEvent)
+{
+    if (!client_) return;
+    if (!started_) {
+        if (FAILED(client_->Start())) return;
+        started_ = true;
+    }
+    // Au plus la duree du tampon, plus une marge, si le peripherique ne consomme plus rien.
+    for (int i = 0; i < (int)(kBufferDuration / 100000) + 100; ++i) {
+        UINT32 padding = 0;
+        if ((watcher_ && watcher_->changed) || FAILED(client_->GetCurrentPadding(&padding)) || padding == 0)
+            return;
+        if (WaitForSingleObject(stopEvent, 10) == WAIT_OBJECT_0) return;
+    }
+}

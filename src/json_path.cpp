@@ -139,7 +139,9 @@ struct Reader {
         }
         if (*p == '[') {
             ++p;
-            long want = strtol(path[i].c_str(), nullptr, 10);
+            char* stop = nullptr;
+            long want = strtol(path[i].c_str(), &stop, 10);
+            if (*stop || want < 0) return false;  // "x" n'est pas un index de tableau
             for (long index = 0;; ++index) {
                 SkipWs();
                 if (p >= end || *p == ']') return false;

@@ -25,3 +25,7 @@ ConfigResult LoadConfig(Config& cfg, std::wstring& path);
 
 // Remplace les sections [VideoN] du fichier par videos ; le reste est garde tel quel.
 bool SaveVideos(const std::wstring& path, const std::vector<Station>& videos);
+
+// Fonctions sans fichier, utilisees par les deux precedentes (et les tests).
+void ParseConfig(const std::wstring& text, Config& cfg);
+std::wstring ReplaceVideos(const std::wstring& text, const std::vector<Station>& videos);

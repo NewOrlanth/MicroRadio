@@ -85,19 +85,33 @@ static std::wstring Trim(const std::wstring& s)
     return s.substr(a, b - a + 1);
 }
 
-// Section [Video...] : une video YouTube ajoutee depuis le menu.
+// Section [VideoN] (N : chiffres) : une video YouTube ajoutee depuis le menu. Une radio
+// peut donc s'appeler [VideoGames] ou [Videos musicales] sans etre prise pour une video.
 static bool IsVideoSection(const std::wstring& line)
 {
-    return line.size() > 6 && line[0] == L'[' && _wcsnicmp(line.c_str() + 1, L"Video", 5) == 0;
+    if (line.size() < 8 || line[0] != L'[' || line.back() != L']' || _wcsnicmp(line.c_str() + 1, L"Video", 5) != 0)
+        return false;
+    for (size_t i = 6; i + 1 < line.size(); ++i)
+        if (line[i] < L'0' || line[i] > L'9') return false;
+    return true;
+}
+
+// Une valeur tient sur une ligne : les sauts de ligne et tabulations deviennent des espaces.
+static std::wstring OneLine(const std::wstring& s)
+{
+    std::wstring out = s;
+    for (wchar_t& c : out)
+        if (c < L' ') c = L' ';
+    return Trim(out);
 }
 
 static const wchar_t kVideosComment[] =
     L"; Vidéos YouTube ajoutées depuis le menu (5 au maximum, la plus récente en tête)";
 
-static void Parse(const std::wstring& text, Config& cfg)
+void ParseConfig(const std::wstring& text, Config& cfg)
 {
     // Chaque section [..] commence une nouvelle radio (son nom de section est libre),
-    // sauf [Video...] qui est une video.
+    // sauf [VideoN] qui est une video.
     Station cur;
     bool video = false;
     auto flush = [&]() {
@@ -134,23 +148,20 @@ ConfigResult LoadConfig(Config& cfg, std::wstring& path)
     path = ExeDir() + L"MicroRadio.ini";
     std::string bytes;
     if (ReadAll(path, bytes)) {
-        Parse(Decode(bytes), cfg);
+        ParseConfig(Decode(bytes), cfg);
         return ConfigResult::Loaded;
     }
-    Parse(Decode(kDefaultIni), cfg);
+    ParseConfig(Decode(kDefaultIni), cfg);
     if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES &&
         WriteAll(path, kDefaultIni, sizeof kDefaultIni - 1))
         return ConfigResult::Created;
     return ConfigResult::Error;
 }
 
-bool SaveVideos(const std::wstring& path, const std::vector<Station>& videos)
+std::wstring ReplaceVideos(const std::wstring& text, const std::vector<Station>& videos)
 {
-    std::string bytes;
-    if (!ReadAll(path, bytes)) return false;
-    std::wstring text = Decode(bytes);
-
-    // On garde tout sauf les sections [Video...] et notre commentaire, puis on les remet a la fin.
+    // On retire les sections [VideoN] (sauf les commentaires de l'utilisateur qui s'y trouvent)
+    // et notre commentaire, puis on les remet a la fin.
     std::wstring kept;
     bool video = false;
     size_t pos = 0;
@@ -162,7 +173,8 @@ bool SaveVideos(const std::wstring& path, const std::vector<Station>& videos)
         if (!raw.empty() && raw.back() == L'\r') raw.pop_back();
         std::wstring line = Trim(raw);
         if (!line.empty() && line[0] == L'[') video = IsVideoSection(line);
-        if (video || line == kVideosComment) continue;
+        if (line == kVideosComment) continue;
+        if (video && (line.empty() || (line[0] != L';' && line[0] != L'#'))) continue;
         kept += raw + L"\r\n";
     }
     while (!kept.empty() && iswspace(kept.back())) kept.pop_back();
@@ -174,14 +186,21 @@ bool SaveVideos(const std::wstring& path, const std::vector<Station>& videos)
         kept += L"\r\n";
         for (size_t i = 0; i < videos.size() && i < kMaxVideos; ++i) {
             kept += L"[Video" + std::to_wstring(i + 1) + L"]\r\n";
-            kept += L"Name=" + videos[i].name + L"\r\n";
-            kept += L"Url=" + videos[i].url + L"\r\n";
+            kept += L"Name=" + OneLine(videos[i].name) + L"\r\n";
+            kept += L"Url=" + OneLine(videos[i].url) + L"\r\n";
             if (i + 1 < videos.size() && i + 1 < kMaxVideos) kept += L"\r\n";
         }
     }
+    return kept;
+}
+
+bool SaveVideos(const std::wstring& path, const std::vector<Station>& videos)
+{
+    std::string bytes;
+    if (!ReadAll(path, bytes)) return false;
+    std::string out = WideToUtf8(ReplaceVideos(Decode(bytes), videos));
 
     // Ecriture dans un fichier temporaire puis remplacement, pour ne jamais laisser un INI tronque.
-    std::string out = WideToUtf8(kept);
     std::wstring tmp = path + L".tmp";
     DeleteFileW(tmp.c_str());
     if (!WriteAll(tmp, out.data(), (DWORD)out.size())) return false;

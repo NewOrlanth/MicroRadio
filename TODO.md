@@ -25,7 +25,8 @@ Liste des améliorations restant à faire. Une idée réalisée passe dans [FEAT
 
 ## Projet
 
-- [ ] **Tests unitaires** sur `JsonGet`, `ResolvePlaylist` et le parseur INI (les outils de `tools/` sont des tests manuels).
+- [ ] **Tests unitaires de `ResolvePlaylist`** : il faudrait séparer l'analyse du texte (.pls / .m3u) du téléchargement.
+- [ ] **Vérifier yt-dlp.exe téléchargé** avec le fichier `SHA2-256SUMS` publié à côté, au lieu du seul en-tête « MZ ».
 - [ ] **README** : installation, configuration de l'INI, compilation (MSYS2, FFmpeg 9.0.2).
 - [ ] **Récupération de FFmpeg** : `third_party/` n'est pas versionné. Ajouter le téléchargement des sources dans `build_ffmpeg.sh`.
 

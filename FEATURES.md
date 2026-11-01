@@ -15,6 +15,8 @@ Les idées encore à faire sont dans [TODO.md](TODO.md).
   - case à cocher « Afficher les vidéos YouTube » dans le menu (mémorisée) ;
   - sans yt-dlp, le sous-menu propose de le télécharger (dernière version officielle, GitHub) d'un clic ;
   - un lien YouTube marche aussi comme `Url=` d'une radio (ex. `https://www.youtube.com/@LofiGirl/live`).
+- Corrections : plus de plantage en copiant un lien `youtu.be` sans vidéo ; la fin d'une vidéo n'est plus coupée (les 2 s du tampon sont jouées) ; une radio nommée `[VideoGames]` n'est plus prise pour une vidéo ; les commentaires placés parmi les vidéos de l'INI sont gardés ; historique rangé par heure, même si iTunes répond dans le désordre, et un titre n'est plus redaté après une reconnexion.
+- Tests unitaires (`JsonGet`, liens YouTube, lecture et écriture de l'INI) : `./build/build_tests.sh`.
 - INI rempli avec 6 radios testées : FIP, SomaFM Groove Salad, SomaFM Lush, RFM, Rire et Chansons, Chante France (titres via l'API du site pour FIP, RFM et Rire et Chansons).
 
 ## Version 1.0 (31/10/2026)

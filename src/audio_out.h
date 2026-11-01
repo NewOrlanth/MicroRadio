@@ -25,6 +25,9 @@ public:
     // Bloque tant que le tampon est plein. Faux si le peripherique a disparu ou change,
     // ou si stopEvent est signale.
     bool Write(const int16_t* data, int frames, HANDLE stopEvent);
+    // Fin du flux : joue ce qui reste dans le tampon (meme s'il n'a jamais ete plein)
+    // avant la fermeture. S'arrete aussi si stopEvent est signale ou si la sortie change.
+    void Drain(HANDLE stopEvent);
 
 private:
     IMMDeviceEnumerator* enumerator_ = nullptr;
