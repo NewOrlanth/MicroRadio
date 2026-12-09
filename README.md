@@ -102,8 +102,9 @@ to a JSON API and give the path of the title in its response:
   gives "Artist - Title".
 
 The API is queried every 15 s, or at the pace given by its `delayToRefresh` field if
-present (Radio France API). The supplied `MicroRadio.ini` has examples for FIP, RFM and
-Rire et Chansons, plus the API numbers of the other FIP stations.
+present (Radio France API). The `MicroRadio.ini` created on first launch uses it for its
+three FIP stations, and lists the streams and API numbers of the other FIP stations in
+comments.
 
 ## Title history
 
@@ -232,6 +233,8 @@ minimal, statically linked FFmpeg.
 | `src/song_check.cpp` | Song filtering via the iTunes search |
 | `src/json_path.cpp` | Reads a JSON value by its path |
 | `src/playlist.cpp` | Text download, `.pls` / `.m3u` playlists |
+| `src/tray.cpp` | Notification area icon and its tooltip |
+| `src/util.h` | UTF-8 / UTF-16 text conversions |
 | `src/no_exceptions.cpp` | Replaces libstdc++ exception support (smaller exe) |
 | `tools/unit_test.cpp` | Unit tests |
 | `tools/player_test.cpp`, `tools/probe.c` | Manual console tests of a stream |
@@ -247,3 +250,7 @@ Implemented features are listed in [FEATURES.md](FEATURES.md) and planned ideas 
   given above (`build/build_ffmpeg.sh`).
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp), not bundled: downloaded on request,
   released under the Unlicense.
+
+## License
+
+MicroRadio is released under the MIT License: see [LICENSE](LICENSE).
