@@ -103,8 +103,9 @@ une API JSON et le chemin du titre dans sa réponse :
   donne « Artiste - Titre ».
 
 L'API est interrogée toutes les 15 s, ou au rythme indiqué par son champ `delayToRefresh`
-s'il existe (API Radio France). Le fichier `MicroRadio.ini` fourni contient des exemples
-pour FIP, RFM et Rire et Chansons, ainsi que les numéros d'API des autres stations FIP.
+s'il existe (API Radio France). Le fichier `MicroRadio.ini` créé au premier lancement
+l'utilise pour ses trois stations FIP, et donne en commentaire les flux et numéros d'API des
+autres stations FIP.
 
 ## Historique des titres
 
@@ -235,6 +236,8 @@ une version minimale de FFmpeg, liée en statique.
 | `src/song_check.cpp` | Tri des chansons via la recherche iTunes |
 | `src/json_path.cpp` | Lecture d'une valeur JSON par son chemin |
 | `src/playlist.cpp` | Téléchargement de texte, listes `.pls` / `.m3u` |
+| `src/tray.cpp` | Icône de la zone de notification et son infobulle |
+| `src/util.h` | Conversions de texte UTF-8 / UTF-16 |
 | `src/no_exceptions.cpp` | Remplace la gestion des exceptions de libstdc++ (exe plus petit) |
 | `tools/unit_test.cpp` | Tests unitaires |
 | `tools/player_test.cpp`, `tools/probe.c` | Tests manuels d'un flux en console |
@@ -250,3 +253,7 @@ dans [TODO.md](TODO.md).
   ci-dessus (`build/build_ffmpeg.sh`).
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp), non fourni : téléchargé à la demande, sous
   licence Unlicense.
+
+## Licence
+
+MicroRadio est distribué sous licence MIT : voir [LICENSE](LICENSE).
